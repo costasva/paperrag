@@ -21,7 +21,7 @@ from pathlib import Path
 from . import augment, chunking  # noqa: F401
 from .chunking import est_tokens
 from .config import CONFIG_DIR, RunConfig, apply_overrides, load_config
-from .pipeline import build_chunks, chunks_path
+from .pipeline import build_chunks, build_indexes, chunks_path
 
 
 def _resolve(args) -> RunConfig:
@@ -74,6 +74,25 @@ def cmd_chunk(args) -> None:
               f"sec={c.section!r}: {head}")
 
 
+def cmd_index(args) -> None:
+    config = _resolve(args)
+    chunks, bm25, vector = build_indexes(config, root=args.root)
+    by_id = {c.id: c for c in chunks}
+    print(f"config: {config.name}")
+    print(f"  bm25:   {len(bm25.ids)} docs")
+    print(f"  vector: {vector.M.shape[0]} vectors, dim {vector.M.shape[1]}  "
+          f"(embed_hash {config.embed_hash()})")
+
+    if args.probe:
+        for name, idx in (("BM25", bm25), ("VECTOR", vector)):
+            print(f"\n{name} top-{args.k} for {args.probe!r}:")
+            for cid, score in idx.query(args.probe, args.k):
+                c = by_id[cid]
+                head = c.raw_text.replace("\n", " ")[:80]
+                print(f"  {score:7.3f}  [{'/'.join(c.types)}] "
+                      f"{c.paper_id[:16]} sec={c.section!r}: {head}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="paperrag")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -96,6 +115,13 @@ def main() -> None:
     p.add_argument("--force", action="store_true", help="rebuild even if cached")
     p.add_argument("--sample", type=int, default=6, help="sample chunks to print")
     p.set_defaults(func=cmd_chunk)
+
+    p = sub.add_parser("index", help="build BM25 + vector indexes; optionally probe them")
+    add_config_args(p)
+    p.add_argument("--root", type=Path, default=Path("extracted"))
+    p.add_argument("--probe", help="run a query and show each retriever's top-k")
+    p.add_argument("--k", type=int, default=5, help="top-k for --probe")
+    p.set_defaults(func=cmd_index)
 
     args = parser.parse_args()
     args.func(args)

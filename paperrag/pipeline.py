@@ -22,6 +22,17 @@ from .corpus import load_corpus
 RUNS = Path("runs")
 
 
+def build_indexes(config: RunConfig, root: Path = Path("extracted")):
+    """Build the chunk set and both retrievers. Returns (chunks, bm25, vector)."""
+    from .index_bm25 import BM25Index
+    from .index_vector import VectorIndex
+
+    chunks = build_chunks(config, root=root)
+    bm25 = BM25Index.build(chunks)
+    vector = VectorIndex.build(config, chunks)
+    return chunks, bm25, vector
+
+
 def chunks_path(config: RunConfig) -> Path:
     return RUNS / "_chunks" / f"{config.chunk_hash()}.jsonl"
 
