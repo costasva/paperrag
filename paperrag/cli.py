@@ -1,0 +1,105 @@
+"""Paper-RAG command line.
+
+Drives the pipeline from named config files (config/experiments/<name>.yaml),
+with inline `--set` overrides for quick sweeps. Index/query/eval subcommands
+will be added as those stages land.
+
+    uv run -m paperrag.cli configs
+    uv run -m paperrag.cli show baseline
+    uv run -m paperrag.cli chunk baseline
+    uv run -m paperrag.cli chunk baseline --set chunker=fixed_window --set chunk_params.max_tokens=300
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from collections import Counter
+from pathlib import Path
+
+# Importing these modules registers their strategies into the registries.
+from . import augment, chunking  # noqa: F401
+from .chunking import est_tokens
+from .config import CONFIG_DIR, RunConfig, apply_overrides, load_config
+from .pipeline import build_chunks, chunks_path
+
+
+def _resolve(args) -> RunConfig:
+    config = load_config(args.config)
+    if args.set:
+        config = apply_overrides(config, args.set)
+    return config
+
+
+def cmd_configs(args) -> None:
+    files = sorted(CONFIG_DIR.glob("*.yaml")) if CONFIG_DIR.exists() else []
+    if not files:
+        print(f"No configs in {CONFIG_DIR}/")
+        return
+    print(f"Configs in {CONFIG_DIR}/:")
+    for f in files:
+        print(f"  {f.stem}")
+
+
+def cmd_show(args) -> None:
+    config = _resolve(args)
+    print(f"config: {config.name}")
+    print(f"hash:        {config.hash()}")
+    print(f"chunk_hash:  {config.chunk_hash()}")
+    print(f"embed_hash:  {config.embed_hash()}")
+    print(json.dumps(config.fingerprint(), indent=2, default=str))
+
+
+def cmd_chunk(args) -> None:
+    config = _resolve(args)
+    chunks = build_chunks(config, root=args.root, force=args.force)
+
+    by_type = Counter(t for c in chunks for t in c.types)
+    toks = sorted(est_tokens(c.text) for c in chunks)
+    n = len(chunks)
+    med = toks[n // 2] if n else 0
+    papers = len({c.paper_id for c in chunks})
+
+    print(f"config: {config.name}  (chunk_hash {config.chunk_hash()})")
+    print(f"chunks: {n} across {papers} paper(s)")
+    print(f"  block types covered: " + "  ".join(f"{k}={v}" for k, v in sorted(by_type.items())))
+    if n:
+        print(f"  est tokens/chunk: min={toks[0]} median={med} max={toks[-1]}")
+    print(f"  cached at: {chunks_path(config)}")
+
+    print("\nSample chunks:")
+    for c in chunks[: args.sample]:
+        head = c.text.replace("\n", " ")[:110]
+        print(f"  [{'/'.join(c.types)}] {c.paper_id[:18]} p{c.pages or '-'} "
+              f"sec={c.section!r}: {head}")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(prog="paperrag")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p = sub.add_parser("configs", help="list available experiment configs")
+    p.set_defaults(func=cmd_configs)
+
+    def add_config_args(sp):
+        sp.add_argument("config", help="config name or path to a yaml")
+        sp.add_argument("--set", action="append", default=[],
+                        metavar="key=value", help="override a config field (repeatable)")
+
+    p = sub.add_parser("show", help="print a resolved config + its hashes")
+    add_config_args(p)
+    p.set_defaults(func=cmd_show)
+
+    p = sub.add_parser("chunk", help="build (or load cached) chunks for a config")
+    add_config_args(p)
+    p.add_argument("--root", type=Path, default=Path("extracted"))
+    p.add_argument("--force", action="store_true", help="rebuild even if cached")
+    p.add_argument("--sample", type=int, default=6, help="sample chunks to print")
+    p.set_defaults(func=cmd_chunk)
+
+    args = parser.parse_args()
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()

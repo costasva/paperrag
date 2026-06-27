@@ -1,0 +1,22 @@
+# Baseline hybrid-RAG config. Copy this file, rename, and tweak to run an experiment.
+name: baseline
+
+# Stage 2 — block filters (pre-chunk) + chunking
+block_filters: [drop_frontmatter]
+chunker: by_section
+chunk_params: {}
+
+# Stage 3 — chunk text augmentation
+augmenters: [prepend_section_path]
+
+# Stage 4 — embeddings (dense index)
+embedder: openai
+embed_model: text-embedding-3-small
+
+# Stage 5 — retrieval + reciprocal rank fusion
+bm25_top_k: 50
+vector_top_k: 50
+rrf_k: 60
+bm25_weight: 1.0
+vector_weight: 1.0
+final_top_k: 10

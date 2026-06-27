@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from typing import Any, Callable
 
 
@@ -50,11 +50,12 @@ class RunConfig:
 
     name: str = "baseline"
 
-    # stage 2: chunking
+    # stage 2: block filters (run on the doc model BEFORE chunking) + chunking
+    block_filters: tuple[str, ...] = ("drop_frontmatter",)
     chunker: str = "by_section"
     chunk_params: dict[str, Any] = field(default_factory=dict)
 
-    # stage 3: augmentation (ordered list of transforms applied to each chunk)
+    # stage 3: augmentation (ordered text transforms applied to each chunk)
     augmenters: tuple[str, ...] = ("prepend_section_path",)
 
     # stage 4: embedding (dense index)
@@ -87,10 +88,70 @@ class RunConfig:
         return hashlib.sha256(blob).hexdigest()[:12]
 
     def chunk_hash(self) -> str:
-        return self._sub(["chunker", "chunk_params", "augmenters"])
+        return self._sub(["block_filters", "chunker", "chunk_params", "augmenters"])
 
     def embed_hash(self) -> str:
         # embeddings depend on the chunk text (chunk_hash) + the model
         return hashlib.sha256(
             (self.chunk_hash() + self.embedder + self.embed_model).encode()
         ).hexdigest()[:12]
+
+    # --- construction from files / dicts -------------------------------------
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> "RunConfig":
+        d = dict(d)
+        for k in ("block_filters", "augmenters"):
+            if k in d and d[k] is not None:
+                d[k] = tuple(d[k])
+        known = {f.name for f in fields(cls)}
+        unknown = set(d) - known
+        if unknown:
+            raise ValueError(f"unknown config keys: {sorted(unknown)}; "
+                             f"valid keys: {sorted(known)}")
+        return cls(**d)
+
+
+# --- file loading + CLI overrides --------------------------------------------
+
+import os
+from pathlib import Path
+
+import yaml
+
+CONFIG_DIR = Path("config/experiments")
+
+
+def load_config(name_or_path: str) -> RunConfig:
+    """Resolve a config by file path or by name (config/experiments/<name>.yaml)."""
+    p = Path(name_or_path)
+    if not p.exists() and p.suffix == "":
+        p = CONFIG_DIR / f"{name_or_path}.yaml"
+    if not p.exists():
+        raise FileNotFoundError(f"no config at {name_or_path!r} (looked at {p})")
+    return RunConfig.from_dict(yaml.safe_load(p.read_text()) or {})
+
+
+def _coerce(value: str) -> Any:
+    """Parse a --set value as YAML scalar (int/float/bool/str/list)."""
+    return yaml.safe_load(value)
+
+
+def apply_overrides(config: RunConfig, sets: list[str]) -> RunConfig:
+    """Apply `key=value` / `chunk_params.key=value` overrides, returning a new config."""
+    d = asdict(config)
+    for item in sets:
+        if "=" not in item:
+            raise ValueError(f"--set expects key=value, got {item!r}")
+        key, raw = item.split("=", 1)
+        val = _coerce(raw)
+        if "." in key:
+            head, sub = key.split(".", 1)
+            if head not in d or not isinstance(d[head], dict):
+                raise ValueError(f"--set {key}: {head!r} is not a dict field")
+            d[head][sub] = val
+        else:
+            if key not in d:
+                raise ValueError(f"--set: unknown field {key!r}")
+            d[key] = val
+    return RunConfig.from_dict(d)

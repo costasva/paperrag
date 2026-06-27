@@ -1341,6 +1341,7 @@ dependencies = [
     { name = "docling" },
     { name = "pymupdf" },
     { name = "python-dotenv" },
+    { name = "pyyaml" },
     { name = "requests" },
 ]
 
@@ -1351,6 +1352,7 @@ requires-dist = [
     { name = "docling", specifier = ">=2.107.0" },
     { name = "pymupdf", specifier = ">=1.27.2.3" },
     { name = "python-dotenv", specifier = ">=1.2.2" },
+    { name = "pyyaml", specifier = ">=6.0.3" },
     { name = "requests", specifier = ">=2.33.1" },
 ]
 
