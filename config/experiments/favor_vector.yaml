@@ -1,0 +1,16 @@
+# Down-weight BM25 in fusion — tests whether the ubiquitous "RAG" acronym makes
+# lexical search noisier than dense in this corpus. Chunking/embeddings are
+# identical to baseline, so this reuses the cached chunks + vectors (no re-embed).
+name: favor_vector
+block_filters: [drop_frontmatter]
+chunker: by_section
+chunk_params: {}
+augmenters: [prepend_section_path]
+embedder: openai
+embed_model: text-embedding-3-small
+bm25_top_k: 50
+vector_top_k: 50
+rrf_k: 60
+bm25_weight: 0.5
+vector_weight: 1.0
+final_top_k: 10

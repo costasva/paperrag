@@ -115,6 +115,38 @@ def cmd_query(args) -> None:
         print(f"      {head}")
 
 
+def cmd_gen_eval(args) -> None:
+    from .eval import GOLD_PATH, generate_goldset
+    generate_goldset(root=args.root, n=args.n, seed=args.seed,
+                     out=args.out, force=args.force)
+
+
+def cmd_eval(args) -> None:
+    from .eval import score
+    config = _resolve(args)
+    out = score(config, root=args.root, gold=args.gold)
+    print(f"config: {out['config']}  (hash {out['hash']}, {out['n_queries']} queries)")
+    print("  " + "  ".join(f"{k}={v}" for k, v in out["metrics"].items()))
+    print("  by source type (recall@5 / mrr):")
+    for t, m in sorted(out["by_type"].items()):
+        print(f"    {t:9} recall@5={m['recall@5']}  mrr={m['mrr']}")
+    print(f"  saved runs/{out['hash']}/metrics.json")
+
+
+def cmd_compare(args) -> None:
+    from .eval import leaderboard
+    rows = leaderboard()
+    if not rows:
+        print("No scored configs yet (run `eval <config>`).")
+        return
+    cols = ["recall@1", "recall@5", "recall@10", "mrr", "ndcg@10"]
+    print(f"{'config':18} {'hash':12} " + " ".join(f"{c:>10}" for c in cols))
+    for r in rows:
+        m = r["metrics"]
+        print(f"{r['config'][:18]:18} {r['hash']:12} "
+              + " ".join(f"{m.get(c, 0):>10.4f}" for c in cols))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="paperrag")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -150,6 +182,23 @@ def main() -> None:
     p.add_argument("query", help="the search query")
     p.add_argument("--root", type=Path, default=Path("extracted"))
     p.set_defaults(func=cmd_query)
+
+    p = sub.add_parser("gen-eval", help="generate the synthetic gold question set (Claude)")
+    p.add_argument("--root", type=Path, default=Path("extracted"))
+    p.add_argument("--n", type=int, default=50, help="number of questions")
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--out", type=Path, default=Path("eval/queries.jsonl"))
+    p.add_argument("--force", action="store_true", help="regenerate even if it exists")
+    p.set_defaults(func=cmd_gen_eval)
+
+    p = sub.add_parser("eval", help="score a config against the gold set")
+    add_config_args(p)
+    p.add_argument("--root", type=Path, default=Path("extracted"))
+    p.add_argument("--gold", type=Path, default=Path("eval/queries.jsonl"))
+    p.set_defaults(func=cmd_eval)
+
+    p = sub.add_parser("compare", help="leaderboard across all scored configs")
+    p.set_defaults(func=cmd_compare)
 
     args = parser.parse_args()
     args.func(args)
