@@ -15,4 +15,5 @@ dependencies = [
     "python-dotenv>=1.2.2",
     "pyyaml>=6.0.3",
     "requests>=2.33.1",
+    "streamlit>=1.58.0",
 ]
