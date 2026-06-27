@@ -126,10 +126,8 @@ def cmd_eval(args) -> None:
     from .eval import score
     config = _resolve(args)
     out = score(config, root=args.root, gold=args.gold)
-    g = out["git"]
-    commit = (g["commit"][:7] + (" +dirty" if g["dirty"] else "")) if g["commit"] else "no-git"
     print(f"config: {out['config']}  (hash {out['hash']}, {out['n_queries']} queries)")
-    print(f"  code: {commit}  at {out['evaluated_at']}")
+    print(f"  content_key: {out['content_key']}  at {out['evaluated_at']}")
     print("  " + "  ".join(f"{k}={v}" for k, v in out["metrics"].items()))
     print("  by source type (recall@5 / mrr):")
     for t, m in sorted(out["by_type"].items()):
@@ -144,14 +142,11 @@ def cmd_compare(args) -> None:
         print("No scored configs yet (run `eval <config>`).")
         return
     cols = ["recall@1", "recall@5", "recall@10", "mrr", "ndcg@10"]
-    print(f"{'config':18} {'hash':12} {'commit':10} " + " ".join(f"{c:>10}" for c in cols))
+    print(f"{'config':18} {'hash':12} {'content':10} " + " ".join(f"{c:>10}" for c in cols))
     for r in rows:
         m = r["metrics"]
-        g = r.get("git") or {}
-        commit = (g.get("commit") or "")[:7] or "-"
-        if g.get("dirty"):
-            commit += "*"
-        print(f"{r['config'][:18]:18} {r['hash']:12} {commit:10} "
+        ck = (r.get("content_key") or "")[:8] or "-"
+        print(f"{r['config'][:18]:18} {r['hash']:12} {ck:10} "
               + " ".join(f"{m.get(c, 0):>10.4f}" for c in cols))
 
 

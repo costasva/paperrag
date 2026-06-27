@@ -46,6 +46,7 @@ class HybridRetriever:
         self.config = config
         self.bm25 = bm25
         self.vector = vector
+        self.chunks = chunks
         self.by_id = {c.id: c for c in chunks}
 
     @classmethod
