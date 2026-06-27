@@ -93,6 +93,28 @@ def cmd_index(args) -> None:
                       f"{c.paper_id[:16]} sec={c.section!r}: {head}")
 
 
+def cmd_query(args) -> None:
+    from .retrieve import HybridRetriever
+
+    config = _resolve(args)
+    retriever = HybridRetriever.build(config, root=args.root)
+    results = retriever.search(args.query)
+
+    print(f"\nconfig: {config.name}  "
+          f"(rrf_k={config.rrf_k}, weights bm25={config.bm25_weight}/vec={config.vector_weight}, "
+          f"top_k={config.final_top_k})")
+    print(f"query: {args.query!r}\n")
+    for i, r in enumerate(results, start=1):
+        c = r.chunk
+        b = f"#{r.bm25_rank}" if r.bm25_rank else "—"
+        v = f"#{r.vector_rank}" if r.vector_rank else "—"
+        head = r.chunk.raw_text.replace("\n", " ")[:78]
+        loc = f"{c.paper_id[:16]} p{c.pages or '-'} §{c.section or '?'}"
+        print(f"{i:2} {r.score:.4f}  [{'/'.join(c.types)}] (bm25 {b}, vec {v})")
+        print(f"      {loc}")
+        print(f"      {head}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="paperrag")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -122,6 +144,12 @@ def main() -> None:
     p.add_argument("--probe", help="run a query and show each retriever's top-k")
     p.add_argument("--k", type=int, default=5, help="top-k for --probe")
     p.set_defaults(func=cmd_index)
+
+    p = sub.add_parser("query", help="hybrid BM25+vector search fused with RRF")
+    add_config_args(p)
+    p.add_argument("query", help="the search query")
+    p.add_argument("--root", type=Path, default=Path("extracted"))
+    p.set_defaults(func=cmd_query)
 
     args = parser.parse_args()
     args.func(args)
