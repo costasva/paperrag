@@ -90,11 +90,9 @@ class RunConfig:
     def chunk_hash(self) -> str:
         return self._sub(["block_filters", "chunker", "chunk_params", "augmenters"])
 
-    def embed_hash(self) -> str:
-        # embeddings depend on the chunk text (chunk_hash) + the model
-        return hashlib.sha256(
-            (self.chunk_hash() + self.embedder + self.embed_model).encode()
-        ).hexdigest()[:12]
+    # Note: the embedding cache is content-addressed (keyed by the actual chunk
+    # texts), not by a config-derived hash — see embed.content_key. That way a
+    # code change that alters chunk text invalidates embeddings automatically.
 
     # --- construction from files / dicts -------------------------------------
 

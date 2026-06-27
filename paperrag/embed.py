@@ -10,6 +10,7 @@ a local sentence-transformers backend would slot in here with no other changes.
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -71,10 +72,26 @@ def embed_query(config: RunConfig, text: str) -> np.ndarray:
     return mat[0]
 
 
+def content_key(chunks: list[Chunk], embedder: str, model: str) -> str:
+    """Hash the *actual* chunk texts (+ ids, embedder, model).
+
+    Content-addressed: any change to the produced chunk text — whether from a
+    config value or a code edit to a chunker/augmenter — yields a new key and
+    forces a re-embed. Configs that produce identical text share the cache.
+    """
+    h = hashlib.sha256()
+    for c in chunks:
+        h.update(c.id.encode()); h.update(b"\x00")
+        h.update(c.text.encode()); h.update(b"\x00")
+    h.update(embedder.encode()); h.update(b"\x00")
+    h.update(model.encode())
+    return h.hexdigest()[:16]
+
+
 def embed_chunks(config: RunConfig, chunks: list[Chunk],
                  force: bool = False) -> tuple[np.ndarray, list[str]]:
     """Return (matrix [n,d], chunk ids) for a config, building+caching if needed."""
-    h = config.embed_hash()
+    h = content_key(chunks, config.embedder, config.embed_model)
     npy = EMBED_DIR / f"{h}.npy"
     ids_path = EMBED_DIR / f"{h}.ids.json"
     if npy.exists() and ids_path.exists() and not force:

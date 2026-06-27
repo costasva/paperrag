@@ -45,14 +45,13 @@ def cmd_show(args) -> None:
     config = _resolve(args)
     print(f"config: {config.name}")
     print(f"hash:        {config.hash()}")
-    print(f"chunk_hash:  {config.chunk_hash()}")
-    print(f"embed_hash:  {config.embed_hash()}")
+    print(f"chunk_hash:  {config.chunk_hash()}  (embed cache is content-addressed)")
     print(json.dumps(config.fingerprint(), indent=2, default=str))
 
 
 def cmd_chunk(args) -> None:
     config = _resolve(args)
-    chunks = build_chunks(config, root=args.root, force=args.force)
+    chunks = build_chunks(config, root=args.root)
 
     by_type = Counter(t for c in chunks for t in c.types)
     toks = sorted(est_tokens(c.text) for c in chunks)
@@ -65,7 +64,7 @@ def cmd_chunk(args) -> None:
     print(f"  block types covered: " + "  ".join(f"{k}={v}" for k, v in sorted(by_type.items())))
     if n:
         print(f"  est tokens/chunk: min={toks[0]} median={med} max={toks[-1]}")
-    print(f"  cached at: {chunks_path(config)}")
+    print(f"  dump at: {chunks_path(config)}")
 
     print("\nSample chunks:")
     for c in chunks[: args.sample]:
@@ -76,12 +75,14 @@ def cmd_chunk(args) -> None:
 
 def cmd_index(args) -> None:
     config = _resolve(args)
+    from .embed import content_key
     chunks, bm25, vector = build_indexes(config, root=args.root)
     by_id = {c.id: c for c in chunks}
+    key = content_key(chunks, config.embedder, config.embed_model)
     print(f"config: {config.name}")
     print(f"  bm25:   {len(bm25.ids)} docs")
     print(f"  vector: {vector.M.shape[0]} vectors, dim {vector.M.shape[1]}  "
-          f"(embed_hash {config.embed_hash()})")
+          f"(embed content-key {key})")
 
     if args.probe:
         for name, idx in (("BM25", bm25), ("VECTOR", vector)):
@@ -125,7 +126,10 @@ def cmd_eval(args) -> None:
     from .eval import score
     config = _resolve(args)
     out = score(config, root=args.root, gold=args.gold)
+    g = out["git"]
+    commit = (g["commit"][:7] + (" +dirty" if g["dirty"] else "")) if g["commit"] else "no-git"
     print(f"config: {out['config']}  (hash {out['hash']}, {out['n_queries']} queries)")
+    print(f"  code: {commit}  at {out['evaluated_at']}")
     print("  " + "  ".join(f"{k}={v}" for k, v in out["metrics"].items()))
     print("  by source type (recall@5 / mrr):")
     for t, m in sorted(out["by_type"].items()):
@@ -140,10 +144,14 @@ def cmd_compare(args) -> None:
         print("No scored configs yet (run `eval <config>`).")
         return
     cols = ["recall@1", "recall@5", "recall@10", "mrr", "ndcg@10"]
-    print(f"{'config':18} {'hash':12} " + " ".join(f"{c:>10}" for c in cols))
+    print(f"{'config':18} {'hash':12} {'commit':10} " + " ".join(f"{c:>10}" for c in cols))
     for r in rows:
         m = r["metrics"]
-        print(f"{r['config'][:18]:18} {r['hash']:12} "
+        g = r.get("git") or {}
+        commit = (g.get("commit") or "")[:7] or "-"
+        if g.get("dirty"):
+            commit += "*"
+        print(f"{r['config'][:18]:18} {r['hash']:12} {commit:10} "
               + " ".join(f"{m.get(c, 0):>10.4f}" for c in cols))
 
 
@@ -163,10 +171,9 @@ def main() -> None:
     add_config_args(p)
     p.set_defaults(func=cmd_show)
 
-    p = sub.add_parser("chunk", help="build (or load cached) chunks for a config")
+    p = sub.add_parser("chunk", help="build chunks for a config (always fresh)")
     add_config_args(p)
     p.add_argument("--root", type=Path, default=Path("extracted"))
-    p.add_argument("--force", action="store_true", help="rebuild even if cached")
     p.add_argument("--sample", type=int, default=6, help="sample chunks to print")
     p.set_defaults(func=cmd_chunk)
 

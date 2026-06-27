@@ -37,14 +37,14 @@ def chunks_path(config: RunConfig) -> Path:
     return RUNS / "_chunks" / f"{config.chunk_hash()}.jsonl"
 
 
-def build_chunks(config: RunConfig, root: Path = Path("extracted"),
-                 force: bool = False) -> list[Chunk]:
-    """Corpus -> filtered blocks -> chunks -> augmented chunks. Cached by chunk_hash."""
-    cache = chunks_path(config)
-    if cache.exists() and not force:
-        rows = [json.loads(l) for l in cache.read_text().splitlines()]
-        return [Chunk(**r) for r in rows]
+def build_chunks(config: RunConfig, root: Path = Path("extracted")) -> list[Chunk]:
+    """Corpus -> filtered blocks -> chunks -> augmented chunks.
 
+    Always rebuilt (chunking is sub-second and has no API cost), so code edits to
+    chunkers/filters/augmenters take effect immediately. The expensive stage —
+    embeddings — is cached downstream, content-addressed on the chunk text. The
+    jsonl is written purely as an inspection dump, not a cache.
+    """
     chunker = chunkers.get(config.chunker)
     params = config.chunk_params
     chunks: list[Chunk] = []
@@ -54,8 +54,9 @@ def build_chunks(config: RunConfig, root: Path = Path("extracted"),
             apply_augmenters(ch, config.augmenters, params)
             chunks.append(ch)
 
-    cache.parent.mkdir(parents=True, exist_ok=True)
-    with cache.open("w") as f:
+    dump = chunks_path(config)
+    dump.parent.mkdir(parents=True, exist_ok=True)
+    with dump.open("w") as f:
         for ch in chunks:
             f.write(json.dumps(asdict(ch)) + "\n")
     return chunks

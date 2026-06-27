@@ -24,8 +24,10 @@ import json
 import math
 import random
 import re
+import subprocess
 from collections import defaultdict
 from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 
 import anthropic
@@ -165,6 +167,36 @@ def generate_goldset(root: Path = Path("extracted"), n: int = 50, seed: int = 0,
 
 # --- scoring -----------------------------------------------------------------
 
+def git_state() -> dict:
+    """Current commit + whether tracked files have uncommitted changes.
+
+    `dirty` ignores untracked files (scratch like notes.txt); it flags only
+    modifications/staged changes to tracked files — i.e. the commit alone does
+    not fully reproduce the code that produced this run.
+    """
+    def _run(args):
+        return subprocess.run(["git", *args], capture_output=True, text=True).stdout.strip()
+    try:
+        commit = _run(["rev-parse", "HEAD"]) or None
+        dirty = bool(_run(["status", "--porcelain", "--untracked-files=no"]))
+        return {"commit": commit, "dirty": dirty}
+    except Exception:
+        return {"commit": None, "dirty": False}
+
+
+def _log_result(out: dict) -> None:
+    """Append-only audit log so re-running a config across code edits keeps history."""
+    RUNS.mkdir(parents=True, exist_ok=True)
+    line = {
+        "evaluated_at": out["evaluated_at"],
+        "config": out["config"], "hash": out["hash"],
+        "git_commit": out["git"]["commit"], "git_dirty": out["git"]["dirty"],
+        "metrics": out["metrics"],
+    }
+    with (RUNS / "results.jsonl").open("a") as f:
+        f.write(json.dumps(line) + "\n")
+
+
 def _mean(v: list[float]) -> float:
     return sum(v) / len(v) if v else 0.0
 
@@ -202,6 +234,8 @@ def score(config: RunConfig, root: Path = Path("extracted"),
     out = {
         "config": config.name,
         "hash": config.hash(),
+        "evaluated_at": datetime.now().isoformat(timespec="seconds"),
+        "git": git_state(),
         "n_queries": len(items),
         "metrics": {k: round(_mean(v), 4) for k, v in agg.items()},
         "by_type": {t: {m: round(_mean(vs), 4) for m, vs in d.items()}
@@ -211,6 +245,7 @@ def score(config: RunConfig, root: Path = Path("extracted"),
     run_dir = RUNS / config.hash()
     run_dir.mkdir(parents=True, exist_ok=True)
     (run_dir / "metrics.json").write_text(json.dumps(out, indent=2, default=str))
+    _log_result(out)
     return out
 
 
