@@ -1,0 +1,14 @@
+[project]
+name = "paper-rag"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "anthropic>=0.112.0",
+    "arxiv>=4.0.0",
+    "docling>=2.107.0",
+    "pymupdf>=1.27.2.3",
+    "python-dotenv>=1.2.2",
+    "requests>=2.33.1",
+]
