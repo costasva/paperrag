@@ -47,6 +47,41 @@ _SKIP = re.compile(r"^(<!--.*-->|!\[.*\]\(.*\)|\s*)$")  # placeholders / blank
 _HEADING = re.compile(r"^(#{1,6})\s+(.*)$")
 _TABLE_ROW = re.compile(r"^\s*\|")
 
+# Front-matter heading names that are never the paper title. Many conference
+# papers (e.g. IGTI) emit a boxed "ABSTRACT" as the first heading in reading
+# order, with the real title as the next heading — so "first heading wins" grabs
+# the wrong text. When picking the title, skip any heading whose name matches.
+_NON_TITLE_HEADINGS = {
+    "abstract", "nomenclature", "keywords", "key words", "index terms",
+    "contents", "table of contents", "notation", "symbols", "conventions",
+    "introduction",
+    # nomenclature sub-headings (common in IGTI/turbomachinery papers)
+    "roman letters", "greek letters", "latin letters", "roman symbols",
+    "greek symbols", "roman", "greek", "subscripts", "superscripts",
+    "key subscripts", "key superscripts", "abbreviations", "acronyms",
+    "operators", "modifiers", "operators and modifiers",
+}
+
+
+def _is_title_heading(heading: str, paper_id: str) -> bool:
+    """Whether a heading looks like the paper title (vs. front-matter/section).
+
+    Conference (e.g. IGTI/ASME) papers front-load an abstract box, a running
+    header ("Proceedings of ASME Turbo Expo …"), the paper number as a heading
+    ("GT2026178988"), and numbered sections before the real title — so we skip
+    all of those and take the first surviving heading.
+    """
+    norm = re.sub(r"[^a-z0-9 ]", "", heading.lower()).strip()
+    if not norm or norm in _NON_TITLE_HEADINGS:
+        return False
+    if norm[0].isdigit():                        # numbered section, "1. INTRODUCTION"
+        return False
+    if norm.startswith("proceedings of asme"):   # running header
+        return False
+    if norm.replace(" ", "") == re.sub(r"[^a-z0-9]", "", paper_id.lower()):
+        return False                             # the paper-number heading itself
+    return True
+
 
 def _parse_markdown(paper_id: str, md: str, counter: list[int]) -> tuple[str, list[Block]]:
     """Parse document.md into heading/paragraph/table blocks. Returns (title, blocks)."""
@@ -72,8 +107,8 @@ def _parse_markdown(paper_id: str, md: str, counter: list[int]) -> tuple[str, li
         if m:
             flush_para()
             heading = m.group(2).strip()
-            if title == paper_id:
-                title = heading            # first heading is the paper title
+            if title == paper_id and _is_title_heading(heading, paper_id):
+                title = heading            # first non-front-matter heading is the title
             section = heading
             i += 1
             continue

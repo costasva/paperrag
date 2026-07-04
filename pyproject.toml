@@ -9,6 +9,7 @@ dependencies = [
     "arxiv>=4.0.0",
     "bm25s>=0.3.9",
     "docling>=2.107.0",
+    "markdown-it-py>=3.0.0",
     "numpy>=2.5.0",
     "openai>=2.44.0",
     "pymupdf>=1.27.2.3",
