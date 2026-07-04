@@ -1,8 +1,9 @@
-"""Stage 4 (dense side): embedding backends + a disk cache keyed by embed_hash.
+"""Stage 4 (dense side): embedding backends + a disk cache keyed by content_key.
 
 Embeddings cost money and latency, so the whole matrix is cached to
-runs/_embed/<embed_hash>.npy (+ an id sidecar). Changing a retrieval-only field
-never re-embeds; changing chunking (new chunk_hash -> new embed_hash) does.
+<runs>/_embed/<content_key>.npy (+ an id sidecar), where <runs> is the active
+collection's runs dir. The key is content-addressed on the actual chunk texts,
+so any change (config or code) that alters chunk text auto-invalidates.
 
 Backends register by name (config field `embedder`). OpenAI is the default;
 a local sentence-transformers backend would slot in here with no other changes.
@@ -23,7 +24,7 @@ from .config import Registry, RunConfig
 load_dotenv()  # OPENAI_API_KEY from .env
 
 embedders = Registry("embedder")
-EMBED_DIR = Path("runs/_embed")
+DEFAULT_RUNS = Path("runs")
 MAX_CHARS = 30000          # safety cap (~7.5k tokens) under the 8191-token item limit
 BATCH_TOKEN_BUDGET = 100_000
 PRICE_PER_M = {"text-embedding-3-small": 0.02, "text-embedding-3-large": 0.13}
@@ -89,11 +90,16 @@ def content_key(chunks: list[Chunk], embedder: str, model: str) -> str:
 
 
 def embed_chunks(config: RunConfig, chunks: list[Chunk],
+                 runs: Path = DEFAULT_RUNS,
                  force: bool = False) -> tuple[np.ndarray, list[str]]:
-    """Return (matrix [n,d], chunk ids) for a config, building+caching if needed."""
+    """Return (matrix [n,d], chunk ids) for a config, building+caching if needed.
+
+    Cache lives under <runs>/_embed so each collection keeps its own vectors.
+    """
+    embed_dir = runs / "_embed"
     h = content_key(chunks, config.embedder, config.embed_model)
-    npy = EMBED_DIR / f"{h}.npy"
-    ids_path = EMBED_DIR / f"{h}.ids.json"
+    npy = embed_dir / f"{h}.npy"
+    ids_path = embed_dir / f"{h}.ids.json"
     if npy.exists() and ids_path.exists() and not force:
         return np.load(npy), json.loads(ids_path.read_text())
 
@@ -102,7 +108,7 @@ def embed_chunks(config: RunConfig, chunks: list[Chunk],
     fn = embedders.get(config.embedder)
     matrix, total = fn(texts, config.embed_model)
 
-    EMBED_DIR.mkdir(parents=True, exist_ok=True)
+    embed_dir.mkdir(parents=True, exist_ok=True)
     np.save(npy, matrix)
     ids_path.write_text(json.dumps(ids))
 

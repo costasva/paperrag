@@ -17,14 +17,16 @@ OCR is off (arXiv PDFs have a real text layer) and formula *enrichment* is off
 (we capture equations as image crops, not LaTeX), which keeps it fast.
 
 Run:
-    uv run extract_paper.py papers/<file>.pdf
-    uv run extract_paper.py papers/<file>.pdf -o extracted/ --scale 2.0
+    uv run extract_paper.py collections/arxiv-rag/papers/<file>.pdf
+    uv run extract_paper.py <file>.pdf -c IGTI          # into collections/IGTI/extracted/
 """
 
 import argparse
 import json
 from collections import defaultdict
 from pathlib import Path
+
+from paperrag.collection import resolve
 
 from docling.datamodel.base_models import InputFormat
 from docling.datamodel.pipeline_options import PdfPipelineOptions
@@ -42,7 +44,8 @@ def build_converter(scale: float) -> DocumentConverter:
         format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=opts)})
 
 
-def extract(pdf_path: Path, out_root: Path, scale: float) -> None:
+def extract(pdf_path: Path, out_root: Path, scale: float,
+            converter: DocumentConverter | None = None) -> None:
     out_dir = out_root / pdf_path.stem
     text_dir = out_dir / "text"
     pages_dir = out_dir / "pages"
@@ -51,7 +54,9 @@ def extract(pdf_path: Path, out_root: Path, scale: float) -> None:
     for d in (text_dir, pages_dir, fig_dir, eq_dir):
         d.mkdir(parents=True, exist_ok=True)
 
-    doc = build_converter(scale).convert(pdf_path).document
+    # A caller batching many papers passes one converter to avoid re-init per file.
+    converter = converter or build_converter(scale)
+    doc = converter.convert(pdf_path).document
 
     # --- whole-document Markdown (structured text, with formula placeholders) ---
     (out_dir / "document.md").write_text(doc.export_to_markdown(), encoding="utf-8")
@@ -136,8 +141,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description="Extract one paper into page-aligned VLM-ready artifacts.")
     parser.add_argument("pdf", type=Path, help="Path to a single PDF file")
-    parser.add_argument("-o", "--out-dir", type=Path, default=Path("extracted"),
-                        help="Root output directory (default: extracted/)")
+    parser.add_argument("-c", "--collection", default=None,
+                        help="collection name (default: $PAPERRAG_COLLECTION or arxiv-rag)")
+    parser.add_argument("-o", "--out-dir", type=Path, default=None,
+                        help="Root output directory (default: collections/<collection>/extracted)")
     parser.add_argument("--scale", type=float, default=2.0,
                         help="Render/crop resolution multiplier (default: 2.0)")
     args = parser.parse_args()
@@ -145,7 +152,8 @@ def main() -> None:
     if not args.pdf.exists():
         parser.error(f"file not found: {args.pdf}")
 
-    extract(args.pdf, args.out_dir, args.scale)
+    out_dir = args.out_dir or resolve(args.collection).extracted
+    extract(args.pdf, out_dir, args.scale)
 
 
 if __name__ == "__main__":

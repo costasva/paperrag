@@ -15,6 +15,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from .chunking import Chunk
+from .collection import Collection, resolve
 from .config import RunConfig
 
 
@@ -50,9 +51,10 @@ class HybridRetriever:
         self.by_id = {c.id: c for c in chunks}
 
     @classmethod
-    def build(cls, config: RunConfig, root="extracted") -> "HybridRetriever":
+    def build(cls, config: RunConfig,
+              collection: Collection | None = None) -> "HybridRetriever":
         from .pipeline import build_indexes
-        chunks, bm25, vector = build_indexes(config, root=root)
+        chunks, bm25, vector = build_indexes(config, collection or resolve())
         return cls(config, bm25, vector, chunks)
 
     def search(self, query: str) -> list[Result]:

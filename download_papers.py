@@ -5,6 +5,7 @@ fetches each PDF directly from https://arxiv.org/pdf/<id> with requests.
 
 Example:
     uv run download_papers.py "retrieval augmented generation" --max-results 10
+    uv run download_papers.py "gas turbine" -c IGTI       # into collections/IGTI/papers/
 """
 
 import argparse
@@ -15,12 +16,13 @@ from pathlib import Path
 import arxiv
 import requests
 
+from paperrag.collection import resolve
+
 PDF_URL = "https://arxiv.org/pdf/{short_id}"
 # arXiv asks automated clients to identify themselves and rate-limit.
 HEADERS = {"User-Agent": "Paper-RAG/0.1 (mailto:costasva@gmail.com)"}
 
 DEFAULT_QUERY = "retrieval augmented generation"
-DEFAULT_DIR = Path("papers")
 
 
 def slugify(text: str, max_len: int = 80) -> str:
@@ -70,11 +72,14 @@ def main() -> None:
                         help=f"arXiv search query (default: {DEFAULT_QUERY!r})")
     parser.add_argument("-n", "--max-results", type=int, default=10,
                         help="Number of papers to download (default: 10)")
-    parser.add_argument("-o", "--out-dir", type=Path, default=DEFAULT_DIR,
-                        help=f"Output directory (default: {DEFAULT_DIR})")
+    parser.add_argument("-c", "--collection", default=None,
+                        help="collection name (default: $PAPERRAG_COLLECTION or arxiv-rag)")
+    parser.add_argument("-o", "--out-dir", type=Path, default=None,
+                        help="Output directory (default: collections/<collection>/papers)")
     args = parser.parse_args()
 
-    download_papers(args.query, args.max_results, args.out_dir)
+    out_dir = args.out_dir or resolve(args.collection).papers
+    download_papers(args.query, args.max_results, out_dir)
 
 
 if __name__ == "__main__":

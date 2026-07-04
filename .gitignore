@@ -12,7 +12,6 @@ wheels/
 # Secrets
 .env
 
-# Data & generated artifacts (large, regenerable)
-papers/
-extracted/
-runs/
+# Data & generated artifacts (large, regenerable) — per-collection under collections/
+# Holds papers/, extracted/, runs/, eval/ for each corpus. Configs live in config/ and ARE tracked.
+collections/

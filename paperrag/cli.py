@@ -15,11 +15,11 @@ from __future__ import annotations
 import argparse
 import json
 from collections import Counter
-from pathlib import Path
 
 # Importing these modules registers their strategies into the registries.
 from . import augment, chunking  # noqa: F401
 from .chunking import est_tokens
+from .collection import list_collections, resolve
 from .config import CONFIG_DIR, RunConfig, apply_overrides, load_config
 from .pipeline import build_chunks, build_indexes, chunks_path
 
@@ -29,6 +29,10 @@ def _resolve(args) -> RunConfig:
     if args.set:
         config = apply_overrides(config, args.set)
     return config
+
+
+def _collection(args):
+    return resolve(getattr(args, "collection", None))
 
 
 def cmd_configs(args) -> None:
@@ -41,6 +45,17 @@ def cmd_configs(args) -> None:
         print(f"  {f.stem}")
 
 
+def cmd_collections(args) -> None:
+    names = list_collections()
+    active = resolve(getattr(args, "collection", None)).name
+    if not names:
+        print("No collections yet. Extract papers into collections/<name>/extracted/.")
+        return
+    print("Collections (* = active default):")
+    for n in names:
+        print(f"  {'*' if n == active else ' '} {n}")
+
+
 def cmd_show(args) -> None:
     config = _resolve(args)
     print(f"config: {config.name}")
@@ -51,7 +66,7 @@ def cmd_show(args) -> None:
 
 def cmd_chunk(args) -> None:
     config = _resolve(args)
-    chunks = build_chunks(config, root=args.root)
+    chunks = build_chunks(config, _collection(args))
 
     by_type = Counter(t for c in chunks for t in c.types)
     toks = sorted(est_tokens(c.text) for c in chunks)
@@ -64,7 +79,7 @@ def cmd_chunk(args) -> None:
     print(f"  block types covered: " + "  ".join(f"{k}={v}" for k, v in sorted(by_type.items())))
     if n:
         print(f"  est tokens/chunk: min={toks[0]} median={med} max={toks[-1]}")
-    print(f"  dump at: {chunks_path(config)}")
+    print(f"  dump at: {chunks_path(config, _collection(args))}")
 
     print("\nSample chunks:")
     for c in chunks[: args.sample]:
@@ -76,7 +91,7 @@ def cmd_chunk(args) -> None:
 def cmd_index(args) -> None:
     config = _resolve(args)
     from .embed import content_key
-    chunks, bm25, vector = build_indexes(config, root=args.root)
+    chunks, bm25, vector = build_indexes(config, _collection(args))
     by_id = {c.id: c for c in chunks}
     key = content_key(chunks, config.embedder, config.embed_model)
     print(f"config: {config.name}")
@@ -98,7 +113,7 @@ def cmd_query(args) -> None:
     from .retrieve import HybridRetriever
 
     config = _resolve(args)
-    retriever = HybridRetriever.build(config, root=args.root)
+    retriever = HybridRetriever.build(config, _collection(args))
     results = retriever.search(args.query)
 
     print(f"\nconfig: {config.name}  "
@@ -117,30 +132,33 @@ def cmd_query(args) -> None:
 
 
 def cmd_gen_eval(args) -> None:
-    from .eval import GOLD_PATH, generate_goldset
-    generate_goldset(root=args.root, n=args.n, seed=args.seed,
-                     out=args.out, force=args.force)
+    from .eval import generate_goldset
+    generate_goldset(_collection(args), n=args.n, seed=args.seed, force=args.force)
 
 
 def cmd_eval(args) -> None:
     from .eval import score
+    coll = _collection(args)
     config = _resolve(args)
-    out = score(config, root=args.root, gold=args.gold)
-    print(f"config: {out['config']}  (hash {out['hash']}, {out['n_queries']} queries)")
+    out = score(config, coll)
+    print(f"config: {out['config']}  (collection {coll.name}, hash {out['hash']}, "
+          f"{out['n_queries']} queries)")
     print(f"  content_key: {out['content_key']}  at {out['evaluated_at']}")
     print("  " + "  ".join(f"{k}={v}" for k, v in out["metrics"].items()))
     print("  by source type (recall@5 / mrr):")
     for t, m in sorted(out["by_type"].items()):
         print(f"    {t:9} recall@5={m['recall@5']}  mrr={m['mrr']}")
-    print(f"  saved runs/{out['hash']}/metrics.json")
+    print(f"  saved {coll.runs / out['hash'] / 'metrics.json'}")
 
 
 def cmd_compare(args) -> None:
     from .eval import leaderboard
-    rows = leaderboard()
+    coll = _collection(args)
+    rows = leaderboard(coll)
     if not rows:
-        print("No scored configs yet (run `eval <config>`).")
+        print(f"No scored configs yet for collection {coll.name!r} (run `eval <config>`).")
         return
+    print(f"collection: {coll.name}")
     cols = ["recall@1", "recall@5", "recall@10", "mrr", "ndcg@10"]
     print(f"{'config':18} {'hash':12} {'content':10} " + " ".join(f"{c:>10}" for c in cols))
     for r in rows:
@@ -154,8 +172,17 @@ def main() -> None:
     parser = argparse.ArgumentParser(prog="paperrag")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
+    def add_collection_arg(sp):
+        sp.add_argument("-c", "--collection", default=None,
+                        help="collection name under collections/ "
+                             "(default: $PAPERRAG_COLLECTION or arxiv-rag)")
+
     p = sub.add_parser("configs", help="list available experiment configs")
     p.set_defaults(func=cmd_configs)
+
+    p = sub.add_parser("collections", help="list available paper collections")
+    add_collection_arg(p)
+    p.set_defaults(func=cmd_collections)
 
     def add_config_args(sp):
         sp.add_argument("config", help="config name or path to a yaml")
@@ -168,38 +195,37 @@ def main() -> None:
 
     p = sub.add_parser("chunk", help="build chunks for a config (always fresh)")
     add_config_args(p)
-    p.add_argument("--root", type=Path, default=Path("extracted"))
+    add_collection_arg(p)
     p.add_argument("--sample", type=int, default=6, help="sample chunks to print")
     p.set_defaults(func=cmd_chunk)
 
     p = sub.add_parser("index", help="build BM25 + vector indexes; optionally probe them")
     add_config_args(p)
-    p.add_argument("--root", type=Path, default=Path("extracted"))
+    add_collection_arg(p)
     p.add_argument("--probe", help="run a query and show each retriever's top-k")
     p.add_argument("--k", type=int, default=5, help="top-k for --probe")
     p.set_defaults(func=cmd_index)
 
     p = sub.add_parser("query", help="hybrid BM25+vector search fused with RRF")
     add_config_args(p)
+    add_collection_arg(p)
     p.add_argument("query", help="the search query")
-    p.add_argument("--root", type=Path, default=Path("extracted"))
     p.set_defaults(func=cmd_query)
 
     p = sub.add_parser("gen-eval", help="generate the synthetic gold question set (Claude)")
-    p.add_argument("--root", type=Path, default=Path("extracted"))
+    add_collection_arg(p)
     p.add_argument("--n", type=int, default=50, help="number of questions")
     p.add_argument("--seed", type=int, default=0)
-    p.add_argument("--out", type=Path, default=Path("eval/queries.jsonl"))
     p.add_argument("--force", action="store_true", help="regenerate even if it exists")
     p.set_defaults(func=cmd_gen_eval)
 
     p = sub.add_parser("eval", help="score a config against the gold set")
     add_config_args(p)
-    p.add_argument("--root", type=Path, default=Path("extracted"))
-    p.add_argument("--gold", type=Path, default=Path("eval/queries.jsonl"))
+    add_collection_arg(p)
     p.set_defaults(func=cmd_eval)
 
     p = sub.add_parser("compare", help="leaderboard across all scored configs")
+    add_collection_arg(p)
     p.set_defaults(func=cmd_compare)
 
     args = parser.parse_args()

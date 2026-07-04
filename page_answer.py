@@ -22,12 +22,12 @@ SYSTEM = (
 
 st.title("Ask — grounded answer")
 
-name, eff = sidebar_controls()
+coll, name, eff = sidebar_controls()
 query = st.text_input("Question", placeholder="e.g. How does reference-free RAG evaluation work?")
 go = st.button("Generate answer", type="primary", disabled=not query)
 
 if go:
-    results = retrieve(name, eff, query)
+    results = retrieve(coll, name, eff, query)
     if not results:
         st.warning("No chunks retrieved for that query.")
         st.stop()
@@ -52,11 +52,11 @@ if go:
     cost = usage.input_tokens / 1e6 * PRICE_IN + usage.output_tokens / 1e6 * PRICE_OUT
     st.caption(f"{ANSWER_MODEL} · {usage.input_tokens:,} in / "
                f"{usage.output_tokens:,} out · ${cost:.4f} · "
-               f"config `{name}`, {len(results)} context chunks")
+               f"collection `{coll}`, config `{name}`, {len(results)} context chunks")
 
     st.subheader(f"Sources ({len(results)})")
     for i, r in enumerate(results, start=1):
-        result_card(i, r)
+        result_card(i, r, coll)
 else:
     st.info("Type a question and click **Generate answer**. The top-k retrieved "
             "chunks (set by the sidebar) become the context; the answer cites them by number.")

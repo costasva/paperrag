@@ -10,17 +10,22 @@ Results are written to:
   <paper-dir>/descriptions.json   crop path -> description (machine-readable)
   <paper-dir>/descriptions.md     crop + description side by side (for inspection)
 
+The core is exposed as describe_paper() so batch drivers (describe_all.py) can call
+it in-process and aggregate the returned Usage across papers.
+
 Requires ANTHROPIC_API_KEY (loaded from a .env file in the project if present).
 
 Run:
     uv run describe_figures.py extracted/<paper-stem>
     uv run describe_figures.py extracted/<paper-stem> --limit 3   # first 3 only (cheap check)
     uv run describe_figures.py extracted/<paper-stem> --dry-run    # estimate tokens/cost, no API spend
+    uv run describe_figures.py extracted/<paper-stem> --skip equation  # ignore equation crops
 """
 
 import argparse
 import base64
 import json
+from dataclasses import dataclass
 from pathlib import Path
 
 import anthropic
@@ -46,6 +51,22 @@ SYSTEM = (
     "page text for context (captions, symbol definitions). Do not invent details "
     "that are not supported by the inputs. Respond with the description only."
 )
+
+
+@dataclass
+class Usage:
+    """Token accounting for one paper's describe run (live or dry-run)."""
+    paper: str
+    n_crops: int          # crops in scope this run (after --skip / --limit)
+    n_described: int      # crops actually sent to the VLM this run (0 if all cached)
+    tok_in: int           # input tokens: real (live) or counted (dry-run)
+    tok_out: int          # output tokens: real (live) or projected (dry-run)
+    tok_cache_read: int   # cached input tokens (live only)
+    dry_run: bool
+
+    @property
+    def cost(self) -> float:
+        return self.tok_in / 1e6 * PRICE_IN_PER_M + self.tok_out / 1e6 * PRICE_OUT_PER_M
 
 
 def img_block(path: Path) -> dict:
@@ -82,65 +103,53 @@ def describe(client, messages: list):
     return text, resp.usage
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(
-        description="Describe figure/equation crops for one paper with a VLM.")
-    parser.add_argument("paper_dir", type=Path,
-                        help="A paper folder under extracted/ (contains manifest.json)")
-    parser.add_argument("--limit", type=int, default=None,
-                        help="Only process the first N crops (cheap inspection run)")
-    parser.add_argument("--dry-run", action="store_true",
-                        help="Estimate input tokens and cost with count_tokens; no API spend")
-    args = parser.parse_args()
-
-    manifest_path = args.paper_dir / "manifest.json"
-    if not manifest_path.exists():
-        parser.error(f"no manifest.json in {args.paper_dir}")
-
-    manifest = json.loads(manifest_path.read_text())
-    client = anthropic.Anthropic()
-
-    # Flatten to a work list of (kind, crop_rel, page_no, render_rel) preserving page order.
+def _build_work(manifest: dict, skip: set, limit: int | None):
+    """(kind, crop_rel, page_no, render_rel) work list, in page order, after skip/limit."""
     work: list[tuple[str, str, int, str]] = []
     for page in manifest["pages"]:
-        for fig in page["figures"]:
-            work.append(("figure", fig, page["page"], page["render"]))
-        for eq in page["equations"]:
-            work.append(("equation", eq, page["page"], page["render"]))
+        if "figure" not in skip:
+            for fig in page["figures"]:
+                work.append(("figure", fig, page["page"], page["render"]))
+        if "equation" not in skip:
+            for eq in page["equations"]:
+                work.append(("equation", eq, page["page"], page["render"]))
+    return work[:limit] if limit is not None else work
 
-    if args.limit is not None:
-        work = work[: args.limit]
+
+def describe_paper(paper_dir: Path, skip: set = frozenset(), limit: int | None = None,
+                   dry_run: bool = False, client=None, verbose: bool = True) -> Usage:
+    """Describe one paper's crops (or estimate, if dry_run). Returns a Usage record.
+
+    Resumable: crops already in descriptions.json are skipped. A shared client can
+    be passed by a batch driver to reuse one connection across papers.
+    """
+    manifest = json.loads((paper_dir / "manifest.json").read_text())
+    client = client or anthropic.Anthropic()
+    work = _build_work(manifest, set(skip), limit)
 
     page_text_cache: dict[int, str] = {}
 
     def page_text(page_no: int) -> str:
         if page_no not in page_text_cache:
-            tf = args.paper_dir / "text" / f"page-{page_no:03d}.txt"
+            tf = paper_dir / "text" / f"page-{page_no:03d}.txt"
             page_text_cache[page_no] = tf.read_text() if tf.exists() else ""
         return page_text_cache[page_no]
 
     # --- dry run: count input tokens per crop, project cost, spend nothing ---
-    if args.dry_run:
+    if dry_run:
         total_in = 0
         for kind, crop_rel, page_no, render_rel in work:
-            messages = build_messages(args.paper_dir / render_rel,
-                                      args.paper_dir / crop_rel,
+            messages = build_messages(paper_dir / render_rel, paper_dir / crop_rel,
                                       page_text(page_no), kind)
-            ct = client.messages.count_tokens(
-                model=MODEL, system=SYSTEM, messages=messages)
+            ct = client.messages.count_tokens(model=MODEL, system=SYSTEM, messages=messages)
             total_in += ct.input_tokens
-            print(f"  {ct.input_tokens:>6} in  {crop_rel}")
-        n = len(work)
-        est_out = n * EST_OUTPUT_TOKENS
-        cost_in = total_in / 1e6 * PRICE_IN_PER_M
-        cost_out = est_out / 1e6 * PRICE_OUT_PER_M
-        print(f"\nDRY RUN — {n} crop(s), model {MODEL}")
-        print(f"  input tokens (counted):  {total_in:,}  ->  ${cost_in:.4f}")
-        print(f"  output tokens (est. @{EST_OUTPUT_TOKENS}/crop): {est_out:,}  ->  ${cost_out:.4f}")
-        print(f"  projected total: ${cost_in + cost_out:.4f}  (output is an estimate)")
-        return
+            if verbose:
+                print(f"  {ct.input_tokens:>6} in  {crop_rel}")
+        return Usage(paper=manifest["paper"], n_crops=len(work), n_described=len(work),
+                     tok_in=total_in, tok_out=len(work) * EST_OUTPUT_TOKENS,
+                     tok_cache_read=0, dry_run=True)
 
-    out_json = args.paper_dir / "descriptions.json"
+    out_json = paper_dir / "descriptions.json"
     descriptions: dict[str, str] = {}
     if out_json.exists():
         descriptions = json.loads(out_json.read_text())  # resume / skip done
@@ -149,11 +158,11 @@ def main() -> None:
     tok_in = tok_out = tok_cache_read = 0
     for kind, crop_rel, page_no, render_rel in work:
         if crop_rel in descriptions:
-            print(f"skip  {crop_rel}")
+            if verbose:
+                print(f"skip  {crop_rel}")
             continue
 
-        messages = build_messages(args.paper_dir / render_rel,
-                                  args.paper_dir / crop_rel,
+        messages = build_messages(paper_dir / render_rel, paper_dir / crop_rel,
                                   page_text(page_no), kind)
         text, usage = describe(client, messages)
         descriptions[crop_rel] = text
@@ -162,7 +171,8 @@ def main() -> None:
         tok_in += usage.input_tokens
         tok_out += usage.output_tokens
         tok_cache_read += usage.cache_read_input_tokens or 0
-        print(f"desc  {crop_rel}  ({usage.input_tokens} in / {usage.output_tokens} out)")
+        if verbose:
+            print(f"desc  {crop_rel}  ({usage.input_tokens} in / {usage.output_tokens} out)")
         done += 1
 
     # Human-readable markdown for inspection (ordered by the work list).
@@ -173,16 +183,65 @@ def main() -> None:
         lines.append(f"## {kind} — page {page_no} — `{crop_rel}`\n")
         lines.append(f"![{crop_rel}]({crop_rel})\n")
         lines.append(descriptions[crop_rel] + "\n")
-    (args.paper_dir / "descriptions.md").write_text("\n".join(lines))
+    (paper_dir / "descriptions.md").write_text("\n".join(lines))
 
-    cost = tok_in / 1e6 * PRICE_IN_PER_M + tok_out / 1e6 * PRICE_OUT_PER_M
-    print(f"\nDescribed {done} new crop(s); {len(descriptions)} total.")
-    if done:
-        print(f"Token usage (this run): {tok_in:,} in"
-              f"{f' ({tok_cache_read:,} cached)' if tok_cache_read else ''}"
-              f" / {tok_out:,} out  ->  ${cost:.4f}")
-    print(f"  {out_json}")
-    print(f"  {args.paper_dir / 'descriptions.md'}")
+    return Usage(paper=manifest["paper"], n_crops=len(work), n_described=done,
+                 tok_in=tok_in, tok_out=tok_out, tok_cache_read=tok_cache_read,
+                 dry_run=False)
+
+
+def format_report(usages: list[Usage], title: str = "Token usage") -> str:
+    """Per-paper table + totals, for both single-paper and batch drivers."""
+    if not usages:
+        return f"{title}: (no papers)"
+    dry = any(u.dry_run for u in usages)
+    lines = [f"\n{title}"
+             f"{' — DRY RUN (output tokens are estimates)' if dry else ''}"]
+    lines.append(f"  {'paper':45} {'crops':>5} {'in':>10} {'out':>9} "
+                 f"{'cached':>9} {'cost $':>9}")
+    ti = to = tc = tcr = ncrops = 0
+    for u in usages:
+        lines.append(f"  {u.paper[:45]:45} {u.n_described:>5} {u.tok_in:>10,} "
+                     f"{u.tok_out:>9,} {u.tok_cache_read:>9,} {u.cost:>9.4f}")
+        ti += u.tok_in; to += u.tok_out; tcr += u.tok_cache_read
+        tc += u.cost; ncrops += u.n_described
+    lines.append(f"  {'TOTAL (' + str(len(usages)) + ' paper[s])':45} {ncrops:>5} "
+                 f"{ti:>10,} {to:>9,} {tcr:>9,} {tc:>9.4f}")
+    if dry:
+        lines.append("  (output projected @ %d tok/crop; real runs report actuals)"
+                     % EST_OUTPUT_TOKENS)
+    return "\n".join(lines)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Describe figure/equation crops for one paper with a VLM.")
+    parser.add_argument("paper_dir", type=Path,
+                        help="A paper folder under extracted/ (contains manifest.json)")
+    parser.add_argument("--limit", type=int, default=None,
+                        help="Only process the first N crops (cheap inspection run)")
+    parser.add_argument("--skip", action="append", default=[],
+                        choices=["figure", "equation"],
+                        help="Skip a crop kind entirely, e.g. --skip equation (repeatable)")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="Estimate input tokens and cost with count_tokens; no API spend")
+    args = parser.parse_args()
+
+    if not (args.paper_dir / "manifest.json").exists():
+        parser.error(f"no manifest.json in {args.paper_dir}")
+
+    skip = set(args.skip)
+    if skip:
+        print(f"skipping crop kind(s): {', '.join(sorted(skip))}")
+
+    u = describe_paper(args.paper_dir, skip=skip, limit=args.limit, dry_run=args.dry_run)
+
+    if not args.dry_run:
+        print(f"\nDescribed {u.n_described} new crop(s); "
+              f"{u.n_crops} crop(s) in scope.")
+        print(f"  {args.paper_dir / 'descriptions.json'}")
+        print(f"  {args.paper_dir / 'descriptions.md'}")
+    print(format_report([u], title=f"Token usage — {args.paper_dir.name}"))
 
 
 if __name__ == "__main__":

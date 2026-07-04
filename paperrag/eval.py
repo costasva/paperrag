@@ -32,6 +32,7 @@ from pathlib import Path
 import anthropic
 from dotenv import load_dotenv
 
+from .collection import Collection, resolve
 from .config import RunConfig
 from .corpus import Document, load_corpus
 from .embed import content_key
@@ -41,8 +42,6 @@ load_dotenv()
 
 EVAL_MODEL = "claude-sonnet-4-6"
 PRICE_IN, PRICE_OUT = 3.00, 15.00  # $/1M, Sonnet 4.6
-GOLD_PATH = Path("eval/queries.jsonl")
-RUNS = Path("runs")
 
 _SKIP_SECTION = re.compile(r"abstract|reference|bibliograph|acknowledg", re.I)
 
@@ -101,6 +100,12 @@ def _candidates(doc: Document):
     return out
 
 
+# Target mix of question source types. Weights are renormalized over whichever
+# types the corpus actually has — an equation-free corpus (e.g. captions run with
+# --skip equation) drops the equation share instead of losing that slice of n.
+_QUOTA_WEIGHTS = {"paragraph": 0.5, "figure": 0.2, "equation": 0.15, "table": 0.15}
+
+
 def _select(docs: list[Document], n: int, seed: int):
     rng = random.Random(seed)
     pool = defaultdict(list)  # type -> [(doc, block)]
@@ -110,26 +115,30 @@ def _select(docs: list[Document], n: int, seed: int):
     for v in pool.values():
         rng.shuffle(v)
 
-    quota = {"paragraph": round(n * 0.5), "figure": round(n * 0.2),
-             "equation": round(n * 0.15), "table": round(n * 0.15)}
+    present = {t: w for t, w in _QUOTA_WEIGHTS.items() if pool.get(t)}
+    total_w = sum(present.values()) or 1.0
+    quota = {t: round(n * w / total_w) for t, w in present.items()}
+
     selected = []
     for t, q in quota.items():
         selected.extend(pool[t][:q])
-    # backfill any shortfall (a type with too few blocks) from spare paragraphs
+    # backfill any shortfall (rounding, or a type with too few blocks) from spare paragraphs
     if len(selected) < n:
-        extra = pool["paragraph"][quota["paragraph"]:]
+        extra = pool["paragraph"][quota.get("paragraph", 0):]
         selected.extend(extra[: n - len(selected)])
     rng.shuffle(selected)
     return selected[:n]
 
 
-def generate_goldset(root: Path = Path("extracted"), n: int = 50, seed: int = 0,
-                     out: Path = GOLD_PATH, force: bool = False) -> None:
+def generate_goldset(collection: Collection | None = None, n: int = 50, seed: int = 0,
+                     force: bool = False) -> None:
+    collection = collection or resolve()
+    out = collection.gold
     if out.exists() and not force:
         print(f"{out} exists ({sum(1 for _ in out.open())} questions). Use --force to regenerate.")
         return
 
-    docs = load_corpus(root)
+    docs = load_corpus(collection.extracted)
     abstracts = {d.paper_id: _abstract(d) for d in docs}
     picks = _select(docs, n, seed)
     client = anthropic.Anthropic()
@@ -167,21 +176,21 @@ def generate_goldset(root: Path = Path("extracted"), n: int = 50, seed: int = 0,
 
 # --- scoring -----------------------------------------------------------------
 
-def _log_result(out: dict) -> None:
+def _log_result(out: dict, runs: Path) -> None:
     """Append-only audit log so re-running a config keeps history across changes.
 
     Provenance is the content_key (hash of the actual chunk texts) + the config
     fingerprint — these change only when something retrieval-relevant changes,
     unlike a repo-wide git commit which moves on every unrelated change.
     """
-    RUNS.mkdir(parents=True, exist_ok=True)
+    runs.mkdir(parents=True, exist_ok=True)
     line = {
         "evaluated_at": out["evaluated_at"],
         "config": out["config"], "hash": out["hash"],
         "content_key": out["content_key"],
         "metrics": out["metrics"],
     }
-    with (RUNS / "results.jsonl").open("a") as f:
+    with (runs / "results.jsonl").open("a") as f:
         f.write(json.dumps(line) + "\n")
 
 
@@ -189,15 +198,16 @@ def _mean(v: list[float]) -> float:
     return sum(v) / len(v) if v else 0.0
 
 
-def score(config: RunConfig, root: Path = Path("extracted"),
-          gold: Path = GOLD_PATH) -> dict:
+def score(config: RunConfig, collection: Collection | None = None) -> dict:
+    collection = collection or resolve()
+    gold = collection.gold
     if not gold.exists():
         raise FileNotFoundError(f"no gold set at {gold}; run gen-eval first")
     items = [json.loads(l) for l in gold.read_text().splitlines()]
 
     # Evaluate ranking up to 10 regardless of the config's presentation top_k.
     eval_cfg = replace(config, final_top_k=max(10, config.final_top_k))
-    retr = HybridRetriever.build(eval_cfg, root=root)
+    retr = HybridRetriever.build(eval_cfg, collection)
 
     Ks = [1, 3, 5, 10]
     agg = {f"recall@{k}": [] for k in Ks}
@@ -230,16 +240,17 @@ def score(config: RunConfig, root: Path = Path("extracted"),
                     for t, d in by_type.items()},
         "fingerprint": config.fingerprint(),
     }
-    run_dir = RUNS / config.hash()
+    run_dir = collection.runs / config.hash()
     run_dir.mkdir(parents=True, exist_ok=True)
     (run_dir / "metrics.json").write_text(json.dumps(out, indent=2, default=str))
-    _log_result(out)
+    _log_result(out, collection.runs)
     return out
 
 
-def leaderboard() -> list[dict]:
+def leaderboard(collection: Collection | None = None) -> list[dict]:
+    collection = collection or resolve()
     rows = []
-    for mf in RUNS.glob("*/metrics.json"):
+    for mf in collection.runs.glob("*/metrics.json"):
         rows.append(json.loads(mf.read_text()))
     rows.sort(key=lambda r: r["metrics"].get("recall@5", 0), reverse=True)
     return rows

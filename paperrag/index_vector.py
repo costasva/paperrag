@@ -8,11 +8,13 @@ the corpus grows. Uniform interface with BM25:
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 
 from .chunking import Chunk
 from .config import RunConfig
-from .embed import embed_chunks, embed_query
+from .embed import DEFAULT_RUNS, embed_chunks, embed_query
 
 
 def _l2_normalize(m: np.ndarray) -> np.ndarray:
@@ -28,8 +30,9 @@ class VectorIndex:
         self.config = config                # carries the embedder for query-time
 
     @classmethod
-    def build(cls, config: RunConfig, chunks: list[Chunk]) -> "VectorIndex":
-        matrix, ids = embed_chunks(config, chunks)
+    def build(cls, config: RunConfig, chunks: list[Chunk],
+              runs: Path = DEFAULT_RUNS) -> "VectorIndex":
+        matrix, ids = embed_chunks(config, chunks, runs=runs)
         return cls(matrix, ids, config)
 
     def query(self, text: str, k: int) -> list[tuple[str, float]]:
