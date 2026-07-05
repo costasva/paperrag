@@ -139,17 +139,17 @@ def _crop_to_page(crop: str) -> int | None:
 
 def load_document(paper_dir: Path) -> Document:
     paper_dir = Path(paper_dir)
-    manifest = json.loads((paper_dir / "manifest.json").read_text())
+    manifest = json.loads((paper_dir / "manifest.json").read_text(encoding="utf-8"))
     paper_id = manifest["stem"]
     counter = [0]
 
-    md = (paper_dir / "document.md").read_text()
+    md = (paper_dir / "document.md").read_text(encoding="utf-8")
     title, blocks = _parse_markdown(paper_id, md, counter)
 
     # Attach figure/equation blocks from the VLM descriptions (authoritative
     # searchable text for image content), keyed by page from the crop name.
     desc_path = paper_dir / "descriptions.json"
-    descriptions = json.loads(desc_path.read_text()) if desc_path.exists() else {}
+    descriptions = json.loads(desc_path.read_text(encoding="utf-8")) if desc_path.exists() else {}
     for crop, text in descriptions.items():
         kind = "figure" if "/fig" in crop or crop.startswith("figures/") else "equation"
         counter[0] += 1
@@ -188,7 +188,7 @@ def _main() -> None:
 
     if args.dump:
         out = args.paper_dir / "blocks.jsonl"
-        with out.open("w") as f:
+        with out.open("w", encoding="utf-8") as f:
             for b in doc.blocks:
                 f.write(json.dumps(asdict(b)) + "\n")
         print(f"\nWrote {out}")

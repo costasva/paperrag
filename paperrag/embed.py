@@ -101,7 +101,7 @@ def embed_chunks(config: RunConfig, chunks: list[Chunk],
     npy = embed_dir / f"{h}.npy"
     ids_path = embed_dir / f"{h}.ids.json"
     if npy.exists() and ids_path.exists() and not force:
-        return np.load(npy), json.loads(ids_path.read_text())
+        return np.load(npy), json.loads(ids_path.read_text(encoding="utf-8"))
 
     ids = [c.id for c in chunks]
     texts = [c.text for c in chunks]
@@ -110,7 +110,7 @@ def embed_chunks(config: RunConfig, chunks: list[Chunk],
 
     embed_dir.mkdir(parents=True, exist_ok=True)
     np.save(npy, matrix)
-    ids_path.write_text(json.dumps(ids))
+    ids_path.write_text(json.dumps(ids), encoding="utf-8")
 
     price = PRICE_PER_M.get(config.embed_model, 0.0)
     cost = total / 1e6 * price

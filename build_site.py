@@ -84,13 +84,13 @@ def build(coll) -> None:
         sys.exit(f"Missing {summary_md} or {index_json}. "
                  f"Run `summarize.py collection -c {coll.name}` first.")
 
-    index = json.loads(index_json.read_text())
+    index = json.loads(index_json.read_text(encoding="utf-8"))
     n_to_stem = {e["n"]: e["stem"] for e in index}
 
     site = coll.base / "site"
     papers_dir = site / "papers"
     papers_dir.mkdir(parents=True, exist_ok=True)
-    (site / "style.css").write_text(CSS)
+    (site / "style.css").write_text(CSS, encoding="utf-8")
 
     # --- per-paper pages ---
     built = 0
@@ -103,12 +103,13 @@ def build(coll) -> None:
                 f'overview</a></div>\n'
                 f'<h1>{html.escape(e["title"])}</h1>\n'
                 f'<p class=sub>Paper [{e["n"]}] · <code>{html.escape(e["stem"])}</code></p>\n'
-                f'{_md.render(sm.read_text())}')
-        (papers_dir / f"{e['stem']}.html").write_text(page(e["title"], body, "../style.css"))
+                f'{_md.render(sm.read_text(encoding="utf-8"))}')
+        (papers_dir / f"{e['stem']}.html").write_text(
+            page(e["title"], body, "../style.css"), encoding="utf-8")
         built += 1
 
     # --- index page: overview (with linkified [n]) + paper table ---
-    overview = linkify_refs(_md.render(summary_md.read_text()), n_to_stem)
+    overview = linkify_refs(_md.render(summary_md.read_text(encoding="utf-8")), n_to_stem)
     rows = "\n".join(
         f'<tr><td class=num><a href="papers/{e["stem"]}.html">{e["n"]}</a></td>'
         f'<td><a href="papers/{e["stem"]}.html">{html.escape(e["title"])}</a></td>'
@@ -120,7 +121,8 @@ def build(coll) -> None:
             f'<h2>Papers</h2>\n'
             f'<table>\n<thead><tr><th>#</th><th>Title</th><th>ID</th></tr></thead>\n'
             f'<tbody>\n{rows}\n</tbody>\n</table>')
-    (site / "index.html").write_text(page(f"{coll.name} — overview", body, "style.css"))
+    (site / "index.html").write_text(
+        page(f"{coll.name} — overview", body, "style.css"), encoding="utf-8")
 
     print(f"Built site for {coll.name!r}: {built} paper page(s)")
     print(f"  {site / 'index.html'}")

@@ -123,7 +123,7 @@ def describe_paper(paper_dir: Path, skip: set = frozenset(), limit: int | None =
     Resumable: crops already in descriptions.json are skipped. A shared client can
     be passed by a batch driver to reuse one connection across papers.
     """
-    manifest = json.loads((paper_dir / "manifest.json").read_text())
+    manifest = json.loads((paper_dir / "manifest.json").read_text(encoding="utf-8"))
     client = client or anthropic.Anthropic()
     work = _build_work(manifest, set(skip), limit)
 
@@ -132,7 +132,7 @@ def describe_paper(paper_dir: Path, skip: set = frozenset(), limit: int | None =
     def page_text(page_no: int) -> str:
         if page_no not in page_text_cache:
             tf = paper_dir / "text" / f"page-{page_no:03d}.txt"
-            page_text_cache[page_no] = tf.read_text() if tf.exists() else ""
+            page_text_cache[page_no] = tf.read_text(encoding="utf-8") if tf.exists() else ""
         return page_text_cache[page_no]
 
     # --- dry run: count input tokens per crop, project cost, spend nothing ---
@@ -152,7 +152,7 @@ def describe_paper(paper_dir: Path, skip: set = frozenset(), limit: int | None =
     out_json = paper_dir / "descriptions.json"
     descriptions: dict[str, str] = {}
     if out_json.exists():
-        descriptions = json.loads(out_json.read_text())  # resume / skip done
+        descriptions = json.loads(out_json.read_text(encoding="utf-8"))  # resume / skip done
 
     done = 0
     tok_in = tok_out = tok_cache_read = 0
@@ -166,7 +166,7 @@ def describe_paper(paper_dir: Path, skip: set = frozenset(), limit: int | None =
                                   page_text(page_no), kind)
         text, usage = describe(client, messages)
         descriptions[crop_rel] = text
-        out_json.write_text(json.dumps(descriptions, indent=2))  # save after each
+        out_json.write_text(json.dumps(descriptions, indent=2), encoding="utf-8")  # save after each
 
         tok_in += usage.input_tokens
         tok_out += usage.output_tokens
@@ -183,7 +183,7 @@ def describe_paper(paper_dir: Path, skip: set = frozenset(), limit: int | None =
         lines.append(f"## {kind} — page {page_no} — `{crop_rel}`\n")
         lines.append(f"![{crop_rel}]({crop_rel})\n")
         lines.append(descriptions[crop_rel] + "\n")
-    (paper_dir / "descriptions.md").write_text("\n".join(lines))
+    (paper_dir / "descriptions.md").write_text("\n".join(lines), encoding="utf-8")
 
     return Usage(paper=manifest["paper"], n_crops=len(work), n_described=done,
                  tok_in=tok_in, tok_out=tok_out, tok_cache_read=tok_cache_read,

@@ -127,7 +127,7 @@ def load_config(name_or_path: str) -> RunConfig:
         p = CONFIG_DIR / f"{name_or_path}.yaml"
     if not p.exists():
         raise FileNotFoundError(f"no config at {name_or_path!r} (looked at {p})")
-    return RunConfig.from_dict(yaml.safe_load(p.read_text()) or {})
+    return RunConfig.from_dict(yaml.safe_load(p.read_text(encoding="utf-8")) or {})
 
 
 def _coerce(value: str) -> Any:

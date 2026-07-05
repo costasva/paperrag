@@ -135,7 +135,7 @@ def generate_goldset(collection: Collection | None = None, n: int = 50, seed: in
     collection = collection or resolve()
     out = collection.gold
     if out.exists() and not force:
-        print(f"{out} exists ({sum(1 for _ in out.open())} questions). Use --force to regenerate.")
+        print(f"{out} exists ({sum(1 for _ in out.open(encoding="utf-8"))} questions). Use --force to regenerate.")
         return
 
     docs = load_corpus(collection.extracted)
@@ -165,7 +165,7 @@ def generate_goldset(collection: Collection | None = None, n: int = 50, seed: in
         print(f"  [{i}/{len(picks)}] {b.type:9} {data['question'][:70]}")
 
     out.parent.mkdir(parents=True, exist_ok=True)
-    with out.open("w") as f:
+    with out.open("w", encoding="utf-8") as f:
         for it in items:
             f.write(json.dumps(it) + "\n")
 
@@ -190,7 +190,7 @@ def _log_result(out: dict, runs: Path) -> None:
         "content_key": out["content_key"],
         "metrics": out["metrics"],
     }
-    with (runs / "results.jsonl").open("a") as f:
+    with (runs / "results.jsonl").open("a", encoding="utf-8") as f:
         f.write(json.dumps(line) + "\n")
 
 
@@ -203,7 +203,7 @@ def score(config: RunConfig, collection: Collection | None = None) -> dict:
     gold = collection.gold
     if not gold.exists():
         raise FileNotFoundError(f"no gold set at {gold}; run gen-eval first")
-    items = [json.loads(l) for l in gold.read_text().splitlines()]
+    items = [json.loads(l) for l in gold.read_text(encoding="utf-8").splitlines()]
 
     # Evaluate ranking up to 10 regardless of the config's presentation top_k.
     eval_cfg = replace(config, final_top_k=max(10, config.final_top_k))
@@ -242,7 +242,8 @@ def score(config: RunConfig, collection: Collection | None = None) -> dict:
     }
     run_dir = collection.runs / config.hash()
     run_dir.mkdir(parents=True, exist_ok=True)
-    (run_dir / "metrics.json").write_text(json.dumps(out, indent=2, default=str))
+    (run_dir / "metrics.json").write_text(json.dumps(out, indent=2, default=str),
+                                          encoding="utf-8")
     _log_result(out, collection.runs)
     return out
 
@@ -251,6 +252,6 @@ def leaderboard(collection: Collection | None = None) -> list[dict]:
     collection = collection or resolve()
     rows = []
     for mf in collection.runs.glob("*/metrics.json"):
-        rows.append(json.loads(mf.read_text()))
+        rows.append(json.loads(mf.read_text(encoding="utf-8")))
     rows.sort(key=lambda r: r["metrics"].get("recall@5", 0), reverse=True)
     return rows

@@ -191,7 +191,7 @@ def summarize_papers(coll, client, force: bool, dry_run: bool,
 
         text, u = _complete(client, PAPER_SYSTEM, user, PAPER_MAX_TOKENS)
         u.label = d.name
-        out.write_text(text + "\n")
+        out.write_text(text + "\n", encoding="utf-8")
         usages.append(u)
         print(f"[{i}/{len(paper_dirs)}] wrote {out}  "
               f"({u.tok_in:,} in / {u.tok_out:,} out)")
@@ -211,7 +211,7 @@ def summarize_collection(coll, client, force: bool, dry_run: bool) -> list[Usage
         if sm.exists():
             entries.append({"n": len(entries) + 1, "stem": d.name,
                             "title": load_document(d).title,
-                            "summary": sm.read_text().strip()})
+                            "summary": sm.read_text(encoding="utf-8").strip()})
         else:
             missing.append(d.name)
 
@@ -239,10 +239,10 @@ def summarize_collection(coll, client, force: bool, dry_run: bool) -> list[Usage
 
     text, u = _complete(client, COLLECTION_SYSTEM, user, COLLECTION_MAX_TOKENS)
     u.label = f"collection[{coll.name}]"
-    out.write_text(text + "\n")
+    out.write_text(text + "\n", encoding="utf-8")
     # Companion index: authoritative [n] -> paper mapping for the site builder.
     index = [{"n": e["n"], "stem": e["stem"], "title": e["title"]} for e in entries]
-    (coll.base / "summary_index.json").write_text(json.dumps(index, indent=2))
+    (coll.base / "summary_index.json").write_text(json.dumps(index, indent=2), encoding="utf-8")
     print(f"wrote {out}  ({u.tok_in:,} in / {u.tok_out:,} out)")
     print(f"wrote {coll.base / 'summary_index.json'}  ({len(index)} papers)")
     return [u]

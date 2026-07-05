@@ -34,14 +34,14 @@ def crops_in_manifest(manifest: dict, skip: set[str] = frozenset()) -> list[str]
 
 
 def is_done(paper_dir: Path, skip: set[str] = frozenset()) -> bool:
-    manifest = json.loads((paper_dir / "manifest.json").read_text())
+    manifest = json.loads((paper_dir / "manifest.json").read_text(encoding="utf-8"))
     crops = crops_in_manifest(manifest, skip)
     if not crops:
         return True  # nothing to describe (skipped, or text-only paper)
     desc_path = paper_dir / "descriptions.json"
     if not desc_path.exists():
         return False
-    described = json.loads(desc_path.read_text())
+    described = json.loads(desc_path.read_text(encoding="utf-8"))
     return all(c in described for c in crops)
 
 

@@ -58,7 +58,7 @@ def build_chunks(config: RunConfig, collection: Collection | None = None) -> lis
 
     dump = chunks_path(config, collection)
     dump.parent.mkdir(parents=True, exist_ok=True)
-    with dump.open("w") as f:
+    with dump.open("w", encoding="utf-8") as f:
         for ch in chunks:
             f.write(json.dumps(asdict(ch)) + "\n")
     return chunks
