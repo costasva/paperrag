@@ -15,3 +15,6 @@ wheels/
 # Data & generated artifacts (large, regenerable) — per-collection under collections/
 # Holds papers/, extracted/, runs/, eval/ for each corpus. Configs live in config/ and ARE tracked.
 collections/
+
+# Demo transfer archives (produced by package_demo.py)
+*.zip
