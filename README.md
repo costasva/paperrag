@@ -256,3 +256,39 @@ uv run -m paperrag.cli gen-eval          -c NEW --n 50
 uv run -m paperrag.cli eval     baseline -c NEW
 uv run -m paperrag.cli compare           -c NEW
 ```
+
+---
+
+## Two Streamlit apps
+
+- **`app.py`** — the local dev front-end (multi-collection selector, no auth, keys
+  from `.env`). Run: `uv run streamlit run app.py`.
+- **`demo_app.py`** — a deployable demo for Streamlit Community Cloud with a login
+  gate and an admin data-upload. Keeps the local app simple.
+
+### Deploying `demo_app.py` on Streamlit Community Cloud
+
+1. **Package a collection** for transfer (excludes PDFs/page renders):
+   ```bash
+   uv run package_demo.py -c IGTI      # -> paper-rag-demo-IGTI.zip
+   ```
+2. **Deploy** the repo on Streamlit Community Cloud with `demo_app.py` as the main
+   file. Cloud installs from `requirements.txt` (a slim set — no docling/torch).
+3. **Set secrets** (app Settings → Secrets), per `.streamlit/secrets.toml.example`:
+   ```toml
+   OPENAI_API_KEY = "sk-..."
+   ANTHROPIC_API_KEY = "sk-ant-..."
+   [passwords]
+   admin = "..."
+   user  = "..."
+   ```
+4. **Load data**: sign in as `admin`, upload the zip in the sidebar. It's extracted
+   into `demo_data/` and becomes the single active corpus (shared by all users).
+   `user` accounts get search/answer only, no upload.
+
+Notes:
+- API calls originate from Streamlit's servers, so this works even where a local
+  network blocks OpenAI. The shipped embedding cache means no bulk re-embedding at
+  startup; only per-query embedding + answers hit the APIs.
+- Community Cloud's filesystem is **ephemeral** — after the app sleeps/restarts,
+  the admin re-uploads the zip.

@@ -18,3 +18,7 @@ collections/
 
 # Demo transfer archives (produced by package_demo.py)
 *.zip
+
+# Demo app: real secrets and uploaded/extracted data (keep the .example template)
+.streamlit/secrets.toml
+demo_data/
